@@ -10,12 +10,51 @@ import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { jsrPackages } from "./jsr-packages.ts";
+import { packageDirs } from "./packages.ts";
 
-export type JsrPublish = {
+export type PublishedFiles = {
   include: readonly string[];
+  exclude: readonly string[];
+};
+
+export type BuildConfig = {
+  compilerOptions?: { outDir?: string };
+  include?: readonly string[];
   exclude?: readonly string[];
 };
+
+function trimDot(path: string): string {
+  return path.replace(/^\.\//, "");
+}
+
+function hasGlob(pattern: string): boolean {
+  return pattern.includes("*");
+}
+
+// A `files` entry or a tsconfig path names a file, a directory, or a glob.
+function patternsFor(entry: string): string[] {
+  const path = trimDot(entry);
+  return hasGlob(path) ? [path] : [path, `${path}/**`];
+}
+
+// What a PR can change that ends up in a package's npm tarball. package.json
+// `files` names the tarball; its build output (`dist`) is not in git, so it is
+// traced back to the sources tsconfig.build.json compiles into it.
+export function publishedFilesFrom(
+  files: readonly string[],
+  build: BuildConfig | undefined,
+): PublishedFiles {
+  const outDir = trimDot(build?.compilerOptions?.outDir ?? "dist");
+  const include = files.flatMap((entry) =>
+    build !== undefined && trimDot(entry) === outDir
+      ? (build.include ?? []).flatMap(patternsFor)
+      : patternsFor(entry),
+  );
+  return {
+    include: [...include, "package.json"],
+    exclude: ["**/*.test.ts", ...(build?.exclude ?? []).flatMap(patternsFor)],
+  };
+}
 
 export type BumpKind = "patch" | "minor" | "major";
 
@@ -28,7 +67,7 @@ export type ChangesetEntry = {
 export type PackageInfo = {
   name: string;
   dir: string;
-  publish: JsrPublish;
+  publish: PublishedFiles;
 };
 
 export function globMatch(pattern: string, file: string): boolean {
@@ -66,13 +105,13 @@ export function globMatch(pattern: string, file: string): boolean {
   return new RegExp(`${source}$`).test(normalized);
 }
 
-export function isPublishedPath(file: string, publish: JsrPublish): boolean {
+export function isPublishedPath(file: string, publish: PublishedFiles): boolean {
   const normalized = file.replaceAll("\\", "/").replace(/^\.\//, "");
   const included = publish.include.some((pattern) => globMatch(pattern, normalized));
   if (!included) {
     return false;
   }
-  return !(publish.exclude ?? []).some((pattern) => globMatch(pattern, normalized));
+  return !publish.exclude.some((pattern) => globMatch(pattern, normalized));
 }
 
 export function parseChangeset(content: string): ChangesetEntry[] {
@@ -108,7 +147,7 @@ function formatFiles(files: readonly string[]): string {
 }
 
 // Files in the changed list that live inside a package and match its publish
-// config, returned as repo-relative paths.
+// published files, returned as repo-relative paths.
 export function publishedFilesFor(pkg: PackageInfo, changedFiles: readonly string[]): string[] {
   const files: string[] = [];
   for (const file of changedFiles) {
@@ -243,6 +282,38 @@ async function writeGithubOutput(result: Guidance): Promise<void> {
   await writeFile(path, block, { flag: "a" });
 }
 
+async function readJson(path: string): Promise<unknown> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function toBuildConfig(value: unknown): BuildConfig | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const options = value.compilerOptions;
+  const outDir = isRecord(options) ? options.outDir : undefined;
+  return {
+    ...(typeof outDir === "string" ? { compilerOptions: { outDir } } : {}),
+    include: strings(value.include),
+    exclude: strings(value.exclude),
+  };
+}
+
 export async function releaseGuidanceCli(argv: readonly string[]): Promise<number> {
   const root = flag(argv, "--root") ?? ".";
   const changedPath = flag(argv, "--changed-files");
@@ -258,17 +329,18 @@ export async function releaseGuidanceCli(argv: readonly string[]): Promise<numbe
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const packages: PackageInfo[] = [];
-  for (const dirName of jsrPackages) {
-    const jsrPath = join(root, "packages", dirName, "jsr.json");
-    try {
-      const jsr = JSON.parse(await readFile(jsrPath, "utf8")) as {
-        name: string;
-        publish: JsrPublish;
-      };
-      packages.push({ name: jsr.name, dir: `packages/${dirName}`, publish: jsr.publish });
-    } catch {
+  for (const dirName of packageDirs) {
+    const dir = join(root, "packages", dirName);
+    const manifest = await readJson(join(dir, "package.json"));
+    if (!isRecord(manifest) || typeof manifest.name !== "string") {
       continue;
     }
+    const build = await readJson(join(dir, "tsconfig.build.json"));
+    packages.push({
+      name: manifest.name,
+      dir: `packages/${dirName}`,
+      publish: publishedFilesFrom(strings(manifest.files), toBuildConfig(build)),
+    });
   }
   const changesets: ChangesetEntry[] = [];
   for (const file of changedFiles) {

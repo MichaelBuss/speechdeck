@@ -2,57 +2,36 @@
 // The release script: the one place a version ships. The changesets GitHub
 // Action runs it on every push to main that has no pending changesets — i.e.
 // right after the Version Packages PR merges — but any other main merge lands
-// here too, so everything is idempotent: a version already on a registry is
-// skipped, the tag and GitHub Release are only created when missing. Each
-// @speechdeck/* package publishes to both registries: npm via trusted
-// publishing (OIDC, --provenance) and JSR via OIDC. JSR does not understand
-// pnpm's `workspace:*` protocol, and npm refuses to publish it, so sibling
-// deps are pinned per registry for the publish (npm: `^x.y.z`; JSR: its
-// npm-compat specifier `npm:@jsr/speechdeck__core@x.y.z`) and package.json is
-// restored after. The registries ship independently: a failure at one package
-// or registry does not block the others, and every failure is reported before
-// the run goes red. When npm publishing is not configured yet, the failure is
+// here too, so everything is idempotent: a version already on npm is skipped,
+// the tag and GitHub Release are only created when missing. Each
+// @speechdeck/* package publishes to npm via trusted publishing (OIDC,
+// --provenance). npm refuses to publish pnpm's `workspace:*` protocol, so
+// sibling deps are pinned to `^x.y.z` for the publish and package.json is
+// restored after. `npm publish` runs each package's `prepack`, which compiles
+// it to dist/. A failure at one package does not block the others, and every
+// failure is reported before the run goes red. When npm publishing is not configured yet, the failure is
 // instructive: exact human setup steps, never a silent skip, never an opaque
 // error. `--bootstrap` publishes the current versions to npm under the local
 // npm login (no OIDC) so the packages exist and Trusted Publishing can be
-// configured — the one-time human step; `--dry-run` exercises both packing
-// paths without publishing anything.
+// configured — the one-time human step; `--dry-run` packs every package
+// without publishing anything.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { jsrPackages } from "./jsr-packages.ts";
-
-export type JsrMeta = {
-  latest?: string;
-  versions?: Record<string, unknown>;
-};
+import { packageDirs } from "./packages.ts";
 
 export type WorkspacePackage = { dir: string; name: string; version: string };
 
-export type ReleasePlan = { npm: boolean; jsr: boolean };
-
-export type RegistryTarget = "npm" | "jsr";
-
-export function publishedVersions(meta: JsrMeta): string[] {
-  const versions = new Set(Object.keys(meta.versions ?? {}));
-  if (meta.latest !== undefined && meta.latest !== "") {
-    versions.add(meta.latest);
-  }
-  return [...versions];
-}
+export type ReleasePlan = { npm: boolean };
 
 export function planRelease(input: {
   version: string;
   npmVersions: readonly string[];
-  jsrVersions: readonly string[];
 }): ReleasePlan {
-  return {
-    npm: !input.npmVersions.includes(input.version),
-    jsr: !input.jsrVersions.includes(input.version),
-  };
+  return { npm: !input.npmVersions.includes(input.version) };
 }
 
 export function isNpmSetupError(stderr: string): boolean {
@@ -73,12 +52,9 @@ export function npmSetupInstructions(name: string, version: string): string {
 3. Re-run the failed release workflow — it skips anything already published and finishes the rest.`;
 }
 
-// JSR's npm-compat layer serves packages under `@jsr/speechdeck__core`-style
-// names, so a JSR publish pins siblings there; npm takes a caret range.
-export function workspaceSpec(name: string, version: string, target: RegistryTarget): string {
-  return target === "jsr"
-    ? `npm:@jsr/${name.slice(1).replace("/", "__")}@${version}`
-    : `^${version}`;
+// npm takes a caret range on the sibling's current version.
+export function workspaceSpec(version: string): string {
+  return `^${version}`;
 }
 
 export type Deps = Record<string, string>;
@@ -86,7 +62,6 @@ export type Deps = Record<string, string>;
 export function pinDeps(
   deps: Deps | undefined,
   versionsByName: ReadonlyMap<string, string>,
-  target: RegistryTarget,
 ): { deps: Deps; touched: boolean } {
   const next: Deps = { ...deps };
   let touched = false;
@@ -98,7 +73,7 @@ export function pinDeps(
     if (version === undefined) {
       throw new Error(`${name} is pinned via workspace: but no sibling package was found`);
     }
-    next[name] = workspaceSpec(name, version, target);
+    next[name] = workspaceSpec(version);
     touched = true;
   }
   return { deps: next, touched };
@@ -112,18 +87,13 @@ type PackageJson = {
   devDependencies?: Deps;
 };
 
-// Rewrites every `workspace:*` sibling dep to the registry-appropriate
-// specifier. Returns the original text so the caller can restore it after
+// Rewrites every `workspace:*` sibling dep to a caret range. Returns the original text so the caller can restore it after
 // publishing — package.json on disk is never left pinned.
-export function pinManifest(
-  original: string,
-  versionsByName: ReadonlyMap<string, string>,
-  target: RegistryTarget,
-): string {
+export function pinManifest(original: string, versionsByName: ReadonlyMap<string, string>): string {
   const pkg = JSON.parse(original) as PackageJson;
   let touched = false;
   for (const section of ["dependencies", "peerDependencies", "devDependencies"] as const) {
-    const result = pinDeps(pkg[section], versionsByName, target);
+    const result = pinDeps(pkg[section], versionsByName);
     if (result.touched) {
       pkg[section] = result.deps;
       touched = true;
@@ -134,7 +104,7 @@ export function pinManifest(
 
 async function readWorkspacePackages(root: string): Promise<WorkspacePackage[]> {
   const packages: WorkspacePackage[] = [];
-  for (const dir of jsrPackages) {
+  for (const dir of packageDirs) {
     const path = join(root, "packages", dir, "package.json");
     if (!existsSync(path)) {
       continue;
@@ -198,26 +168,6 @@ async function npmVersions(name: string): Promise<string[] | undefined> {
     try {
       const parsed = JSON.parse(result.stdout) as string[] | string;
       return Array.isArray(parsed) ? parsed : [parsed];
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
-}
-
-async function jsrVersions(name: string): Promise<string[] | undefined> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) {
-      await sleep(attempt * 2000);
-    }
-    try {
-      const response = await fetch(`https://jsr.io/${name}/meta.json`);
-      if (response.status === 404) {
-        return [];
-      }
-      if (response.ok) {
-        return publishedVersions((await response.json()) as JsrMeta);
-      }
     } catch {
       continue;
     }
@@ -295,7 +245,6 @@ async function ensureGithubRelease(version: string): Promise<boolean> {
 
 async function publishOne(
   pkg: WorkspacePackage,
-  target: RegistryTarget,
   versionsByName: ReadonlyMap<string, string>,
   dryRun: boolean,
   local = false,
@@ -303,21 +252,20 @@ async function publishOne(
 ): Promise<ShResult> {
   const manifestPath = join(pkg.dir, "package.json");
   const original = await readFile(manifestPath, "utf8");
-  await writeFile(manifestPath, pinManifest(original, versionsByName, target));
+  await writeFile(manifestPath, pinManifest(original, versionsByName));
   try {
-    if (target === "npm") {
-      const args = ["publish", "--access", "public"];
-      if (dryRun) {
-        args.push("--dry-run");
-      } else if (!local) {
-        // Provenance requires OIDC; a local bootstrap publish (no OIDC)
-        // publishes under the human's own npm login instead.
-        args.push("--provenance");
-      }
-      return sh("npm", args, pkg.dir, interactive);
+    if (dryRun) {
+      // `npm publish --dry-run` (npm 11) refuses a version npm already has;
+      // `npm pack --dry-run` builds and packs the same tarball regardless.
+      return sh("npm", ["pack", "--dry-run"], pkg.dir);
     }
-    const extra = dryRun ? ["--dry-run"] : [];
-    return sh("pnpm", ["dlx", "jsr", "publish", "--allow-dirty", ...extra], pkg.dir);
+    const args = ["publish", "--access", "public"];
+    if (!local) {
+      // Provenance requires OIDC; a local bootstrap publish (no OIDC)
+      // publishes under the human's own npm login instead.
+      args.push("--provenance");
+    }
+    return sh("npm", args, pkg.dir, interactive);
   } finally {
     await writeFile(manifestPath, original);
   }
@@ -325,8 +273,8 @@ async function publishOne(
 
 const releaseUsage = `Usage: node scripts/release.ts [--dry-run | --bootstrap]
 
-  (no flags)   the real release: publish npm + JSR, tag, GitHub Release.
-  --dry-run    pack every package for both registries; publish nothing.
+  (no flags)   the real release: publish to npm, tag, GitHub Release.
+  --dry-run    pack every package for npm; publish nothing.
   --bootstrap  first publish to npm under the local npm login so Trusted
                Publishing can be configured; touches nothing else.
 `;
@@ -365,7 +313,7 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
     // their current versions under the local npm login (run `npm login`
     // first), pinning workspace deps like CI does. npm runs with inherited
     // stdio so its 2FA browser authentication works — expect one browser
-    // round per package. JSR, tags, and GitHub Releases are untouched;
+    // round per package. Tags and GitHub Releases are untouched;
     // re-run safely.
     const failures: string[] = [];
     let published = 0;
@@ -374,7 +322,7 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
         process.stdout.write(`npm already has ${pkg.name}@${pkg.version}; skipping.\n`);
         continue;
       }
-      const result = await publishOne(pkg, "npm", versionsByName, false, true, true);
+      const result = await publishOne(pkg, versionsByName, false, true, true);
       if (result.status !== 0) {
         failures.push(`${pkg.name}: bootstrap publish failed`);
         continue;
@@ -395,29 +343,27 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
   }
 
   if (dryRun) {
-    // CI's packaging check: exercise both registries' packing paths without
-    // contacting either for a version decision. No npm pack errors, no JSR
-    // module-graph surprises — that is what this run exists to catch.
+    // CI's packaging check: build and pack every package without asking the
+    // registry for a version decision. A failing build or npm pack error is
+    // what this run exists to catch.
     const failures: string[] = [];
     for (const pkg of packages) {
-      for (const target of ["npm", "jsr"] as const) {
-        const result = await publishOne(pkg, target, versionsByName, true);
-        if (result.status !== 0) {
-          process.stderr.write(result.stderr);
-          failures.push(`${pkg.name} (${target} dry-run)`);
-        }
+      const result = await publishOne(pkg, versionsByName, true);
+      if (result.status !== 0) {
+        process.stderr.write(result.stderr);
+        failures.push(`${pkg.name} (npm dry-run)`);
       }
     }
     if (failures.length > 0) {
       process.stderr.write(`Dry run failed for: ${failures.join("; ")}\n`);
       return 1;
     }
-    process.stdout.write("Every package packs cleanly for npm and JSR.\n");
+    process.stdout.write("Every package packs cleanly for npm.\n");
     return 0;
   }
 
-  // What each registry already has, per package. A registry we cannot read is
-  // a hard stop: publishing blind risks a double publish.
+  // What npm already has, per package. A registry we cannot read is a hard
+  // stop: publishing blind risks a double publish.
   const plans = new Map<string, ReleasePlan>();
   for (const pkg of packages) {
     const onNpm = await npmVersions(pkg.name);
@@ -427,17 +373,7 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
       );
       return 1;
     }
-    const onJsr = await jsrVersions(pkg.name);
-    if (onJsr === undefined) {
-      process.stderr.write(
-        `Cannot fetch jsr.io metadata for ${pkg.name}; not risking a double publish.\n`,
-      );
-      return 1;
-    }
-    plans.set(
-      pkg.name,
-      planRelease({ version: pkg.version, npmVersions: onNpm, jsrVersions: onJsr }),
-    );
+    plans.set(pkg.name, planRelease({ version: pkg.version, npmVersions: onNpm }));
   }
 
   const failures: string[] = [];
@@ -449,7 +385,7 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
     }
     if (plan.npm) {
       process.stdout.write(`Publishing ${pkg.name}@${pkg.version} to npm with provenance.\n`);
-      const publish = await publishOne(pkg, "npm", versionsByName, false);
+      const publish = await publishOne(pkg, versionsByName, false);
       if (publish.status !== 0 && isNpmAlreadyPublished(publish.stderr)) {
         process.stdout.write(
           `npm already has ${pkg.name}@${pkg.version} (a prior run got there first); skipping.\n`,
@@ -468,14 +404,6 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
             setupCommented = true;
           }
         }
-      }
-    }
-    if (plan.jsr) {
-      process.stdout.write(`Publishing ${pkg.name}@${pkg.version} to JSR.\n`);
-      const publish = await publishOne(pkg, "jsr", versionsByName, false);
-      if (publish.status !== 0) {
-        process.stderr.write(publish.stderr);
-        failures.push(`${pkg.name}: JSR publish failed`);
       }
     }
   }
@@ -503,7 +431,7 @@ export async function releaseCli(argv: readonly string[]): Promise<number> {
     }
   }
   process.stdout.write(
-    `Released ${versions.map((version) => `v${version}`).join(", ")}: npm, JSR, tags, GitHub Releases.\n`,
+    `Released ${versions.map((version) => `v${version}`).join(", ")}: npm, tags, GitHub Releases.\n`,
   );
   return 0;
 }

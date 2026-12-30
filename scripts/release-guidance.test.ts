@@ -7,30 +7,35 @@ import {
   isPublishedPath,
   parseChangeset,
   publishedFilesFor,
+  publishedFilesFrom,
   type ChangesetEntry,
-  type JsrPublish,
   type PackageInfo,
 } from "./release-guidance.ts";
 
-const publish: JsrPublish = {
-  include: ["LICENSE", "src/**/*.ts", "skills/**/*.md"],
+// packages/core: package.json `files` plus its tsconfig.build.json.
+const publish = publishedFilesFrom(["dist", "skills", "LICENSE"], {
+  compilerOptions: { outDir: "dist" },
+  include: ["src"],
   exclude: ["src/**/*.test.ts"],
-};
+});
 
 const packages: PackageInfo[] = [
   { name: "@speechdeck/core", dir: "packages/core", publish },
   {
     name: "@speechdeck/themes",
     dir: "packages/themes",
-    publish: { include: ["LICENSE", "harbour/theme.json"] },
+    publish: publishedFilesFrom(["harbour/theme.json", "LICENSE"], undefined),
   },
 ];
 
-test("jsr publish include/exclude decide which PR files are the published package", () => {
+test("package.json files and the build's sources decide which PR files are published", () => {
   assert.equal(isPublishedPath("src/init.ts", publish), true);
   assert.equal(isPublishedPath("src/adapters/github.ts", publish), true);
   assert.equal(isPublishedPath("skills/talk.md", publish), true);
+  assert.equal(isPublishedPath("skills/deck/SKILL.md", publish), true);
   assert.equal(isPublishedPath("LICENSE", publish), true);
+  assert.equal(isPublishedPath("package.json", publish), true);
+  assert.equal(isPublishedPath("tsconfig.build.json", publish), false);
   assert.equal(isPublishedPath("src/init.test.ts", publish), false);
   assert.equal(
     isPublishedPath("docs/adr/0021-bump-via-pr-comment-not-merge-gate.md", publish),
@@ -39,7 +44,15 @@ test("jsr publish include/exclude decide which PR files are the published packag
   assert.equal(isPublishedPath(".github/workflows/ci.yml", publish), false);
 });
 
-test("globMatch handles jsr.json include and exclude patterns", () => {
+test("a package with no build publishes its files entries as they are", () => {
+  const themes = publishedFilesFrom(["harbour/theme.json", "src/style.css", "LICENSE"], undefined);
+  assert.equal(isPublishedPath("harbour/theme.json", themes), true);
+  assert.equal(isPublishedPath("src/style.css", themes), true);
+  assert.equal(isPublishedPath("src/theme.test.ts", themes), false);
+  assert.equal(isPublishedPath("ink/theme.json", themes), false);
+});
+
+test("globMatch handles files and tsconfig include and exclude patterns", () => {
   assert.equal(globMatch("src/**/*.ts", "src/init.ts"), true);
   assert.equal(globMatch("src/**/*.ts", "src/adapters/github.ts"), true);
   assert.equal(globMatch("src/**/*.test.ts", "src/init.test.ts"), true);

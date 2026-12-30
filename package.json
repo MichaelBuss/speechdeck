@@ -4,18 +4,15 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "pnpm -r run build",
     "lint": "oxlint --type-aware",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "test": "vitest run",
-    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm build && pnpm test",
     "changeset": "changeset",
-    "version": "changeset version && node scripts/sync-versions.ts",
-    "release": "node scripts/release.ts",
-    "readyrun": "readyrun"
-  },
-  "dependencies": {
-    "@readyrun/readyrun": "^0.2.1"
+    "version": "changeset version",
+    "release": "node scripts/release.ts"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
