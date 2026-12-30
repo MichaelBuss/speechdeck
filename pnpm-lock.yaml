@@ -7,10 +7,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      '@readyrun/readyrun':
-        specifier: ^0.2.1
-        version: 0.2.1
     devDependencies:
       '@changesets/changelog-github':
         specifier: ^1.0.1
@@ -684,11 +680,6 @@ packages:
   '@pnpm/deps.graph-sequencer@1100.0.1':
     resolution: {integrity: sha512-pOr5+q1fLYKwFN3LAJuGZEnfXDcQ73zqgDHMtGy+K+uIoUqyY+6MeDCWFwfu+4EFuq76I5EPFofoNAI+Bmmq4A==}
     engines: {node: '>=22.13'}
-
-  '@readyrun/readyrun@0.2.1':
-    resolution: {integrity: sha512-8VrIb0cjUjy8Ia4ejQCnZJIO9S3Ieah3xvPqMr4u5JrhAvdgv08m4k3KM4cxPCtPU9Pvi+o6oo7Di0bV4xoesQ==}
-    engines: {node: '>=24'}
-    hasBin: true
 
   '@rolldown/binding-android-arm-eabi@1.2.5':
     resolution: {integrity: sha512-DLe/i+l8ynIBY7XEQ191TeZvCoowIGa18R+dIV30GW7DiOtp74i/xX8hs8GUjW5ARV7VZuie3d6AumSmCwbeRA==}
@@ -2200,10 +2191,6 @@ snapshots:
     optional: true
 
   '@pnpm/deps.graph-sequencer@1100.0.1': {}
-
-  '@readyrun/readyrun@0.2.1':
-    dependencies:
-      '@clack/prompts': 1.7.0
 
   '@rolldown/binding-android-arm-eabi@1.2.5':
     optional: true

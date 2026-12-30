@@ -11,11 +11,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test",
     "changeset": "changeset",
     "version": "changeset version && node scripts/sync-versions.ts",
-    "release": "node scripts/release.ts",
-    "readyrun": "readyrun"
-  },
-  "dependencies": {
-    "@readyrun/readyrun": "^0.2.1"
+    "release": "node scripts/release.ts"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
