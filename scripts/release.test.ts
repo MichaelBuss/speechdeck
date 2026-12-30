@@ -7,45 +7,16 @@ import {
   npmSetupInstructions,
   pinManifest,
   planRelease,
-  publishedVersions,
   releaseCli,
   workspaceSpec,
 } from "./release.ts";
 
-test("a version on neither registry publishes to both", () => {
-  assert.deepEqual(planRelease({ version: "0.2.0", npmVersions: [], jsrVersions: ["0.1.5"] }), {
-    npm: true,
-    jsr: true,
-  });
+test("a version npm does not have yet is published", () => {
+  assert.deepEqual(planRelease({ version: "0.2.0", npmVersions: ["0.1.5"] }), { npm: true });
 });
 
-test("a version already on npm is not re-published there", () => {
-  assert.deepEqual(planRelease({ version: "0.2.0", npmVersions: ["0.2.0"], jsrVersions: [] }), {
-    npm: false,
-    jsr: true,
-  });
-});
-
-test("a version already on JSR is not re-published there", () => {
-  assert.deepEqual(
-    planRelease({ version: "0.2.0", npmVersions: [], jsrVersions: ["0.2.0", "0.1.5"] }),
-    { npm: true, jsr: false },
-  );
-});
-
-test("a version on both registries publishes nothing", () => {
-  assert.deepEqual(
-    planRelease({ version: "0.1.5", npmVersions: ["0.1.5"], jsrVersions: ["0.1.5"] }),
-    { npm: false, jsr: false },
-  );
-});
-
-test("publishedVersions includes latest even if versions is empty", () => {
-  assert.deepEqual(publishedVersions({ latest: "0.1.1" }), ["0.1.1"]);
-  assert.deepEqual(publishedVersions({ versions: { "0.1.0": {}, "0.1.1": {} } }).sort(), [
-    "0.1.0",
-    "0.1.1",
-  ]);
+test("a version already on npm is not re-published", () => {
+  assert.deepEqual(planRelease({ version: "0.2.0", npmVersions: ["0.2.0"] }), { npm: false });
 });
 
 test("registry rejections that a human must fix count as setup errors", () => {
@@ -79,12 +50,8 @@ test("the setup instructions name the scope, trusted publishing, and the re-run"
   assert.match(text, /re-run/i);
 });
 
-test("npm takes a caret range; JSR takes its npm-compat specifier", () => {
-  assert.equal(workspaceSpec("@speechdeck/core", "0.2.0", "npm"), "^0.2.0");
-  assert.equal(
-    workspaceSpec("@speechdeck/core", "0.2.0", "jsr"),
-    "npm:@jsr/speechdeck__core@0.2.0",
-  );
+test("a sibling dep is pinned to a caret range", () => {
+  assert.equal(workspaceSpec("0.2.0"), "^0.2.0");
 });
 
 const manifest = JSON.stringify(
@@ -102,24 +69,21 @@ const manifest = JSON.stringify(
 
 const versionsByName = new Map([["@speechdeck/core", "0.2.0"]]);
 
-test("pinning rewrites only workspace: deps, per registry, and preserves the rest", () => {
-  for (const target of ["npm", "jsr"] as const) {
-    const pinned = JSON.parse(pinManifest(manifest, versionsByName, target)) as {
-      dependencies: Record<string, string>;
-      peerDependencies: Record<string, string>;
-      devDependencies: Record<string, string>;
-    };
-    const expected = target === "npm" ? "^0.2.0" : "npm:@jsr/speechdeck__core@0.2.0";
-    assert.equal(pinned.dependencies["@speechdeck/core"], expected);
-    assert.equal(pinned.dependencies.shiki, "^3.23.0");
-    assert.equal(pinned.peerDependencies.vite, "^8.0.0");
-    assert.equal(pinned.devDependencies.vite, "^8.2.2");
-  }
+test("pinning rewrites only workspace: deps and preserves the rest", () => {
+  const pinned = JSON.parse(pinManifest(manifest, versionsByName)) as {
+    dependencies: Record<string, string>;
+    peerDependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+  assert.equal(pinned.dependencies["@speechdeck/core"], "^0.2.0");
+  assert.equal(pinned.dependencies.shiki, "^3.23.0");
+  assert.equal(pinned.peerDependencies.vite, "^8.0.0");
+  assert.equal(pinned.devDependencies.vite, "^8.2.2");
 });
 
 test("a manifest without workspace deps passes through byte-for-byte", () => {
   const plain = manifest.replaceAll('"workspace:*"', '"^0.2.0"');
-  assert.equal(pinManifest(plain, versionsByName, "npm"), plain);
+  assert.equal(pinManifest(plain, versionsByName), plain);
 });
 
 test("unknown or combined flags are refused before anything runs", async () => {
