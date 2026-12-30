@@ -13,7 +13,8 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "types": ["node"]
+    "types": ["node"],
+    "customConditions": ["@speechdeck/source"]
   },
   "include": ["packages/*/src/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["packages/*/src/**/*.test.ts", "scripts/**/*.test.ts"]

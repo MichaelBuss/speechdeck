@@ -6,7 +6,7 @@ There is no slide canvas. Each **Slide** reflows to the screen it lands on. If i
 
 A **Theme** is type and colour, and may travel as you advance. Two **Slides** are a **hard cut** unless the arriving one opts in with `enter: connected`.
 
-SpeechDeck is a project [`pnpm create @speechdeck`](https://jsr.io/@speechdeck/create) scaffolds. The author’s app depends on `@speechdeck/*`. There is no binary you point at a file.
+SpeechDeck is a project [`pnpm create @speechdeck`](https://www.npmjs.com/package/@speechdeck/create) scaffolds. The author’s app depends on `@speechdeck/*`. There is no binary you point at a file.
 
 ## A Deck
 
@@ -58,4 +58,4 @@ pnpm install
 pnpm check
 ```
 
-JSR scope [`@speechdeck`](https://jsr.io/@speechdeck). MIT.
+npm scope [`@speechdeck`](https://www.npmjs.com/org/speechdeck). MIT.
