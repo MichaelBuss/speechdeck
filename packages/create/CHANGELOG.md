@@ -1,5 +1,11 @@
 # @speechdeck/create
 
+## 0.0.3
+
+### Patch Changes
+
+- [#96](https://github.com/MichaelBuss/speechdeck/pull/96) [`48ee194`](https://github.com/MichaelBuss/speechdeck/commit/48ee194244c0dfddfcaadc0d2c2e9bd6a84e097b) Thanks [@MichaelBuss](https://github.com/MichaelBuss)! - The scaffolded `AGENTS.md` now tells agents how to open the Agent Skills: run `intent list`, then `intent load <package>#<skill>`.
+
 ## 0.0.2
 
 ### Patch Changes
