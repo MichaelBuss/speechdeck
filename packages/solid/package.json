@@ -8,13 +8,22 @@
     "directory": "packages/solid"
   },
   "files": [
-    "src",
+    "dist",
+    "src/style.css",
     "LICENSE"
   ],
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "@speechdeck/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
     "./style.css": "./src/style.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@speechdeck/core": "workspace:*"

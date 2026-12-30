@@ -8,12 +8,20 @@
     "directory": "packages/vite"
   },
   "files": [
-    "src",
+    "dist",
     "LICENSE"
   ],
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "@speechdeck/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@speechdeck/core": "workspace:*",

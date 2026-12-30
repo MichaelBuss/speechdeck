@@ -8,15 +8,23 @@
     "directory": "packages/create"
   },
   "bin": {
-    "create-speechdeck": "./src/cli.ts"
+    "create-speechdeck": "./dist/cli.js"
   },
   "files": [
-    "src",
+    "dist",
     "LICENSE"
   ],
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "@speechdeck/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@clack/prompts": "^1.7.0"
